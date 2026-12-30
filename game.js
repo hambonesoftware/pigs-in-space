@@ -7,7 +7,7 @@
   const $ = (id) => document.getElementById(id);
   const canvas = $("game");
   const ctx = canvas.getContext("2d", { alpha: false });
-  const menu = $("menu"), view = $("gameView"), overlay = $("overlay");
+  const app = $("app"), menu = $("menu"), view = $("gameView"), overlay = $("overlay");
   const controlHint = $("controlHint"), fireText = $("fireText");
   const modeNames = { chicken: "CHICKENVADERS", pasta: "PASTAROIDS", gonzo: "GONZOID ESCAPE" };
   const modeColors = { chicken: "#ff77b5", pasta: "#ffcb7e", gonzo: "#72e9da" };
@@ -62,8 +62,10 @@
   let game = null, phase = "menu", activeMode = "chicken";
   const pressed = { left: false, right: false, up: false, down: false, fire: false };
   const keys = { left: false, right: false, up: false, down: false, fire: false };
+  const padState = { left: false, right: false, up: false, down: false, fire: false };
+  const held = (control) => pressed[control] || keys[control] || padState[control];
   const pointer = { active: false, id: null, x: W / 2, y: 610 };
-  let previousFrame = 0, toastUntil = 0, gamepadFireWasDown = false;
+  let previousFrame = 0, toastUntil = 0;
   let lastUi = "";
 
   const stars = Array.from({ length: 115 }, () => ({
@@ -119,6 +121,7 @@
   function clearInputs() {
     for (const k of Object.keys(pressed)) pressed[k] = false;
     for (const k of Object.keys(keys)) keys[k] = false;
+    for (const k of Object.keys(padState)) padState[k] = false;
     pointer.active = false;
     document.querySelectorAll(".pressed").forEach((el) => el.classList.remove("pressed"));
   }
@@ -131,6 +134,8 @@
     game = { mode, time: 0, invulnerable: 1.2, shake: 0, flash: 0, difficulty: Math.min(run.round, 12), state: null };
     game.state = mode === "chicken" ? newChicken() : mode === "pasta" ? newPasta() : newGonzo();
     menu.classList.add("hidden");
+    app.classList.add("playing");
+    window.scrollTo?.(0, 0);
     view.classList.remove("hidden");
     overlay.classList.add("hidden");
     phase = "playing";
@@ -144,6 +149,7 @@
 
   function goHome() {
     clearInputs(); phase = "menu"; game = null;
+    app.classList.remove("playing");
     menu.classList.remove("hidden"); view.classList.add("hidden"); overlay.classList.add("hidden");
     updateUi(true);
   }
@@ -189,7 +195,7 @@
     sound(220, .3, "sawtooth", .09, 60);
     if (game.mode === "chicken") {
       const s = game.state; particle(s.x, s.y, "#ff7bad", 23, 180);
-      s.x = W / 2; s.eggs.length = 0;
+      s.x = W / 2; s.eggs.length = 0; s.hurtTime = HURT_SECONDS;
     } else if (game.mode === "pasta") {
       const s = game.state; particle(s.x, s.y, "#ffb777", 18, 140);
       s.x = 300; s.y = 662; s.shipX = -110; s.shipTime = 0;
@@ -199,6 +205,40 @@
     }
     if (run.lives <= 0) { run.over = true; melody(false); showOverlay("over"); }
     else showToast("SHIELD LOST! " + run.lives + " LEFT");
+  }
+
+  // === SPRITES ===
+  // Rendered in Blender by tools/build_sprites.py; keep layouts in step with that file.
+  // `size` is the frame's width in game units. Until a sheet loads, the vector art below stands in.
+  const SPRITES = {
+    captain: { file: "captain.webp", frame: 256, columns: 8, size: 128 },
+    chickens: { file: "chickens.webp", frame: 160, columns: 10, size: 118 }
+  };
+  if (typeof Image !== "undefined") for (const sprite of Object.values(SPRITES)) {
+    sprite.image = new Image();
+    sprite.image.src = "./assets/sprites/" + sprite.file;
+  }
+  function drawSprite(sprite, index, x, y, scale) {
+    const { image, frame, columns, size } = sprite;
+    if (!image || !image.complete || !image.naturalWidth) return false;
+    ctx.save(); ctx.translate(x, y); ctx.scale(scale, scale);
+    ctx.drawImage(image, index % columns * frame, Math.floor(index / columns) * frame, frame, frame, -size / 2, -size / 2, size, size);
+    ctx.restore();
+    return true;
+  }
+  const LEAN_ROW = 8, FIRE_ROW = 16, HURT_ROW = 20;
+  const HURT_SECONDS = .5, FIRE_SECONDS = .2, LAY_SECONDS = .32;
+  function drawCaptain(s) {
+    let index = Math.floor(game.time * 9) % 8;
+    if (s.hurtTime > 0) index = HURT_ROW + Math.min(3, Math.floor((1 - s.hurtTime / HURT_SECONDS) * 4));
+    else if (s.fireTime > 0) index = FIRE_ROW + Math.min(3, Math.floor((1 - s.fireTime / FIRE_SECONDS) * 4));
+    else if (Math.abs(s.lean) > .17) index = LEAN_ROW + Math.round((s.lean + 1) * 3);
+    if (!drawSprite(SPRITES.captain, index, s.x, s.y, .92)) drawPig(s.x, s.y, .92, "captain", game.time);
+  }
+  function drawInvader(c, x, y) {
+    const beat = Math.floor((game.time * 1.9 + c.col * .13 + c.row * .21) * 8) % 8;
+    const laying = c.layTime > 0 ? (c.layTime > LAY_SECONDS * .3 ? 9 : 8) : beat;
+    if (!drawSprite(SPRITES.chickens, c.row * 10 + laying, x, y, .6)) drawChicken(x, y, .68, game.time + c.col * .45);
   }
 
   // === VECTOR DRAWING UTILITIES ===
@@ -412,17 +452,20 @@
   // === MISSION 1: CHICKENVADERS ===
   function newChicken() {
     const chickens = [];
-    for (let row = 0; row < 5; row++) for (let col = 0; col < 7; col++) chickens.push({ x: 105 + col * 64, y: 177 + row * 54, row, col, alive: true });
-    return { x: 300, y: 660, chickens, bullets: [], eggs: [], formationX: 0, formationY: 0, dir: 1, eggClock: 1.1, fireClock: 0, saucerX: -100, saucerClock: 9.5, saucerActive: false };
+    for (let row = 0; row < 5; row++) for (let col = 0; col < 7; col++) chickens.push({ x: 105 + col * 64, y: 177 + row * 54, row, col, layTime: 0 });
+    return { x: 300, y: 660, chickens, bullets: [], eggs: [], lean: 0, fireTime: 0, hurtTime: 0, formationX: 0, formationY: 0, dir: 1, eggClock: 1.1, fireClock: 0, saucerX: -100, saucerClock: 9.5, saucerActive: false };
   }
   function updateChicken(dt) {
     const s = game.state;
-    let move = Number(pressed.right || keys.right) - Number(pressed.left || keys.left);
+    let move = Number(held("right")) - Number(held("left"));
     if (pointer.active) move = clamp((pointer.x - s.x) / 35, -1, 1);
     s.x = clamp(s.x + move * 365 * dt, 40, W - 40);
+    s.lean += (move - s.lean) * Math.min(1, dt * 14);
+    s.fireTime = Math.max(0, s.fireTime - dt); s.hurtTime = Math.max(0, s.hurtTime - dt);
+    for (const c of s.chickens) c.layTime = Math.max(0, c.layTime - dt);
     s.fireClock -= dt;
-    if ((pressed.fire || keys.fire) && s.fireClock <= 0 && s.bullets.length < 2) {
-      s.fireClock = .23;
+    if (held("fire") && s.fireClock <= 0 && s.bullets.length < 2) {
+      s.fireClock = .23; s.fireTime = FIRE_SECONDS;
       s.bullets.push({ x: s.x, y: s.y - 45 });
       sound(480, .075, "square", .025, 160);
     }
@@ -440,6 +483,7 @@
     s.eggClock -= dt;
     if (s.eggClock <= 0 && living.length) {
       const chicken = living[Math.floor(rand(0, living.length))];
+      chicken.layTime = LAY_SECONDS;
       s.eggs.push({ x: chicken.x + s.formationX, y: chicken.y + s.formationY + 26, v: 185 + game.difficulty * 16 });
       s.eggClock = rand(.62, 1.22) / (1 + game.difficulty * .07);
     }
@@ -482,11 +526,11 @@
     sceneTitle("PLANET CLUCK", s.chickens.length + " CHICKENS REMAINING", "#ff91ca");
     if (s.saucerActive) drawUfo(s.saucerX, 100, .78, game.time);
     for (const c of s.chickens) {
-      drawChicken(c.x + s.formationX, c.y + s.formationY, .68, game.time + c.col * .45);
+      drawInvader(c, c.x + s.formationX, c.y + s.formationY);
     }
     for (const e of s.eggs) drawEgg(e.x, e.y);
     for (const b of s.bullets) drawSausage(b.x, b.y);
-    if (game.invulnerable <= 0 || Math.floor(game.time * 9) % 2 === 0) drawPig(s.x, s.y, .92, "captain", game.time);
+    if (game.invulnerable <= 0 || Math.floor(game.time * 9) % 2 === 0 || s.hurtTime > 0) drawCaptain(s);
     if (game.invulnerable > 0) { ctx.strokeStyle = "#7af8f688"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(s.x, s.y - 4, 55, 0, TAU); ctx.stroke(); }
     drawParticles();
   }
@@ -505,8 +549,8 @@
   }
   function updatePasta(dt) {
     const s = game.state;
-    let dx = Number(pressed.right || keys.right) - Number(pressed.left || keys.left);
-    let dy = Number(pressed.down || keys.down) - Number(pressed.up || keys.up);
+    let dx = Number(held("right")) - Number(held("left"));
+    let dy = Number(held("down")) - Number(held("up"));
     if (pointer.active) { dx = clamp((pointer.x - s.x) / 45, -1, 1); dy = clamp((pointer.y - s.y) / 45, -1, 1); }
     const length = Math.max(1, Math.hypot(dx, dy));
     s.x = clamp(s.x + dx / length * 295 * dt, 36, W - 36);
@@ -516,7 +560,7 @@
     if (s.shipX > W + 98) { loseLife(); return; }
     if (s.y < 155 && Math.abs(s.x - s.shipX) < 79) { particle(s.shipX, 107, "#ffd88b", 35, 160); winMission(); return; }
     s.chopTime -= dt; s.chopPulse = Math.max(0, s.chopPulse - dt);
-    if ((pressed.fire || keys.fire) && s.chopTime <= 0) {
+    if (held("fire") && s.chopTime <= 0) {
       s.chopTime = .29; s.chopPulse = .2; sound(340, .07, "triangle", .04, 700);
       let chopped = 0;
       for (let i = s.hazards.length - 1; i >= 0; i--) {
@@ -586,8 +630,8 @@
   }
   function updateGonzo(dt) {
     const s = game.state;
-    let dx = Number(pressed.right || keys.right) - Number(pressed.left || keys.left);
-    let dy = Number(pressed.down || keys.down) - Number(pressed.up || keys.up);
+    let dx = Number(held("right")) - Number(held("left"));
+    let dy = Number(held("down")) - Number(held("up"));
     if (pointer.active) { dx = clamp((pointer.x - s.x) / 45, -1, 1); dy = clamp((pointer.y - s.y) / 50, -1, 1); }
     const len = Math.max(1, Math.hypot(dx, dy));
     s.x += dx / len * 290 * dt; s.y += dy / len * 230 * dt;
@@ -605,7 +649,7 @@
     }
     if (game.invulnerable > 0) s.x = clamp(s.x, walls.left + 40, walls.right - 40);
     s.fireClock -= dt;
-    if ((pressed.fire || keys.fire) && s.fireClock <= 0) {
+    if (held("fire") && s.fireClock <= 0) {
       s.fireClock = .48;
       s.rays.push({ x: s.x + s.lastDir * 10, y: s.y - 47, vx: s.lastDir * 157, vy: -470, age: 0, spin: 0 });
       sound(740, .13, "triangle", .05, 240);
@@ -737,15 +781,14 @@
     if (phase === "playing") {
       const pads = navigator.getGamepads ? navigator.getGamepads() : [];
       const pad = pads && Array.from(pads).find(Boolean);
-      if (pad) {
-        const x = pad.axes[0] || 0, y = pad.axes[1] || 0;
-        pressed.left = x < -.25 || !!pad.buttons[14]?.pressed;
-        pressed.right = x > .25 || !!pad.buttons[15]?.pressed;
-        pressed.up = y < -.25 || !!pad.buttons[12]?.pressed;
-        pressed.down = y > .25 || !!pad.buttons[13]?.pressed;
-        pressed.fire = !!(pad.buttons[0]?.pressed || pad.buttons[1]?.pressed);
-        gamepadFireWasDown = pressed.fire;
-      } else if (gamepadFireWasDown) { pressed.fire = false; gamepadFireWasDown = false; }
+      // Kept apart from touch and keyboard state, so an idle or unplugged pad never overrides them.
+      const x = pad?.axes[0] || 0, y = pad?.axes[1] || 0;
+      const down = (i) => !!pad?.buttons[i]?.pressed;
+      padState.left = x < -.25 || down(14);
+      padState.right = x > .25 || down(15);
+      padState.up = y < -.25 || down(12);
+      padState.down = y > .25 || down(13);
+      padState.fire = down(0) || down(1);
       update(dt);
     }
     if (phase !== "menu") render(dt);
