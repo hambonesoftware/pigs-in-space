@@ -29,7 +29,7 @@ Each run has **five shared shields**. Scores, round progression, and increasing 
 ## Features
 
 - Three fully playable original HTML5 Canvas minigames.
-- Blender-rendered captain and chickens, procedural vector art for the rest of the cast, spaceships, enemies, particles, starfields, responsive high-DPI renderer, and synthesized retro sound effects.
+- Blender-rendered characters, ships and food, with vector stand-ins while they load; procedural spaghetti, spaceships, enemies, particles, starfields, responsive high-DPI renderer, and synthesized retro sound effects.
 - Portrait/landscape-responsive layout, safe touch controls, keyboard and gamepad support, and automatic pause when the tab is hidden.
 - Progressive Web App metadata and offline caching for the app shell after it loads on HTTPS.
 - No dependencies to install, analytics, trackers, ROMs, ripped graphics, or recorded copyrighted audio.
@@ -43,20 +43,21 @@ Open the repository folder using any simple local HTTP server (for example, run 
 | index.html | Mission menu, HUD, controls, help dialog |
 | styles.css | Mobile-first UI and layout |
 | game.js | Original gameplay code, renderer, input, audio, saving |
-| assets/sprites/ | Blender-rendered sprite sheets for the captain and chickens |
-| tools/build_sprites.py | Models the characters in Blender and renders those sheets |
+| assets/sprites/ | Blender-rendered sprite sheets for the whole cast |
+| tools/build_sprites.py | Models the cast in Blender and renders those sheets |
 | manifest.webmanifest | PWA installation metadata |
 | sw.js | Offline caching |
 | .github/workflows/pages.yml | GitHub Pages workflow |
 
 ### Rebuilding the sprites
 
-The captain and chickens are modelled entirely in code. To change them, edit `tools/build_sprites.py`, then:
+The characters, ships and food are modelled entirely in code. To change them, edit `tools/build_sprites.py`, then:
 
 ```
 pip install bpy pillow
 python tools/build_sprites.py --preview   # large stills and editable .blend files in work/
 python tools/build_sprites.py             # renders assets/sprites/*.webp
+python tools/build_sprites.py ship food   # or just the sheets you changed
 ```
 
 Bump `VERSION` in `sw.js` when published files change. Run the checks with `node tests/smoke.mjs`.

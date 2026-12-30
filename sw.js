@@ -2,7 +2,7 @@
 const PREFIX = "pigs-cosmic-";
 const VERSION = PREFIX + "v2";
 const SHELL = ["./", "./index.html", "./styles.css", "./game.js", "./manifest.webmanifest", "./icon.svg", "./apple-icon.svg",
-  "./assets/sprites/captain.webp", "./assets/sprites/chickens.webp"];
+  ...["captain", "chickens", "mate", "saucers", "ship", "robots", "food"].map((name) => "./assets/sprites/" + name + ".webp")];
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(VERSION).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));
 });

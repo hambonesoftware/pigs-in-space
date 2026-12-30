@@ -198,7 +198,7 @@
       s.x = W / 2; s.eggs.length = 0; s.hurtTime = HURT_SECONDS;
     } else if (game.mode === "pasta") {
       const s = game.state; particle(s.x, s.y, "#ffb777", 18, 140);
-      s.x = 300; s.y = 662; s.shipX = -110; s.shipTime = 0;
+      s.x = 300; s.y = 662; s.shipX = -110; s.shipTime = 0; s.hurtTime = HURT_SECONDS;
     } else {
       const s = game.state; particle(s.x, s.y, "#80fff0", 23, 170);
       s.x = W / 2; s.y = 625; s.pizzas.length = 0; s.rays.length = 0;
@@ -212,7 +212,12 @@
   // `size` is the frame's width in game units. Until a sheet loads, the vector art below stands in.
   const SPRITES = {
     captain: { file: "captain.webp", frame: 256, columns: 8, size: 128 },
-    chickens: { file: "chickens.webp", frame: 160, columns: 10, size: 118 }
+    chickens: { file: "chickens.webp", frame: 160, columns: 10, size: 118 },
+    mate: { file: "mate.webp", frame: 224, columns: 8, size: 128 },
+    saucers: { file: "saucers.webp", frame: 256, columns: 4, size: 130 },
+    ship: { file: "ship.webp", frame: 256, columns: 7, size: 128 },
+    robots: { file: "robots.webp", frame: 208, columns: 8, size: 106 },
+    food: { file: "food.webp", frame: 120, columns: 16, size: 90 }
   };
   if (typeof Image !== "undefined") for (const sprite of Object.values(SPRITES)) {
     sprite.image = new Image();
@@ -226,14 +231,17 @@
     ctx.restore();
     return true;
   }
-  const LEAN_ROW = 8, FIRE_ROW = 16, HURT_ROW = 20;
-  const HURT_SECONDS = .5, FIRE_SECONDS = .2, LAY_SECONDS = .32;
-  function drawCaptain(s) {
+  const LEAN_ROW = 8, ACTION_ROW = 16, HURT_ROW = 20;
+  const HURT_SECONDS = .5, FIRE_SECONDS = .2, LAY_SECONDS = .32, CHOP_SECONDS = .2, THROW_SECONDS = .4;
+  // Frame for a part-finished action, given the share of it still to run (1 down to 0).
+  const actionFrame = (remaining, frames) => clamp(Math.floor((1 - remaining) * frames), 0, frames - 1);
+  // `action` is the share left of the current shot or karate chop.
+  function drawHero(sprite, s, action, scale, outfit) {
     let index = Math.floor(game.time * 9) % 8;
-    if (s.hurtTime > 0) index = HURT_ROW + Math.min(3, Math.floor((1 - s.hurtTime / HURT_SECONDS) * 4));
-    else if (s.fireTime > 0) index = FIRE_ROW + Math.min(3, Math.floor((1 - s.fireTime / FIRE_SECONDS) * 4));
+    if (s.hurtTime > 0) index = HURT_ROW + actionFrame(s.hurtTime / HURT_SECONDS, 4);
+    else if (action > 0) index = ACTION_ROW + actionFrame(action, 4);
     else if (Math.abs(s.lean) > .17) index = LEAN_ROW + Math.round((s.lean + 1) * 3);
-    if (!drawSprite(SPRITES.captain, index, s.x, s.y, .92)) drawPig(s.x, s.y, .92, "captain", game.time);
+    if (!drawSprite(sprite, index, s.x, s.y, scale)) drawPig(s.x, s.y, scale, outfit, game.time);
   }
   function drawInvader(c, x, y) {
     const beat = Math.floor((game.time * 1.9 + c.col * .13 + c.row * .21) * 8) % 8;
@@ -369,9 +377,10 @@
     ellipse(x, y, 8, 12, "#fff0de", "#edbcca", 2);
     ellipse(x - 2, y - 3, 2, 3, "#fff");
   }
-  function drawUfo(x, y, scale = 1, t = 0) {
+  function drawUfo(x, y, scale = 1, t = 0, crew = 0) { // crew 0: chicken raider, 1: friendly pig
     ctx.save(); ctx.translate(x, y + Math.sin(t * 4) * 2); ctx.scale(scale, scale);
     glow(0, 20, 60, "#54edda55");
+    if (drawSprite(SPRITES.saucers, crew * 4 + Math.floor(t * 8) % 4, 0, 0, 1)) { ctx.restore(); return; }
     ellipse(0, 5, 39, 19, "#81def5", "#f0eaff", 3);
     ellipse(0, -6, 20, 21, "#f7aaca", "#fee9ec", 2);
     ellipse(0, 11, 59, 14, "#9aa1d8", "#d8edff", 3);
@@ -380,9 +389,16 @@
     ellipse(1, -1, 13, 7, "#f88ab6");
     ctx.restore();
   }
+  // Sixteen rendered frames per turn, so the light stays put while the food spins. dish 0: pizza, 1: meatball
+  function drawFood(dish, r, angle) {
+    const turn = ((angle / TAU) % 1 + 1) % 1;
+    return drawSprite(SPRITES.food, dish * 16 + Math.floor(turn * 16) % 16, 0, 0, r / 36);
+  }
   function drawMeatball(x, y, r = 20, spin = 0) {
-    ctx.save(); ctx.translate(x, y); ctx.rotate(spin);
+    ctx.save(); ctx.translate(x, y);
     glow(0, 0, r * 1.9, "#fd986b35");
+    if (drawFood(1, r, spin)) { ctx.restore(); return; }
+    ctx.rotate(spin);
     ellipse(0, 0, r, r, "#a94c37", "#eea266", 2);
     for (const [dx, dy, sz] of [[-8,-7,4],[9,4,5],[-2,10,3],[8,-9,2]]) ellipse(dx, dy, sz, sz * .7, "#e27e4d");
     ellipse(-5, -11, 5, 2, "#f7b48a94");
@@ -402,9 +418,11 @@
     }
     ctx.restore();
   }
-  function drawRobot(x, y, side, t = 0) {
+  function drawRobot(x, y, side, t = 0, throwing = 0) {
     ctx.save(); ctx.translate(x, y); ctx.scale(side === "left" ? 1 : -1, 1);
     ctx.translate(0, Math.sin(t * 5) * 2);
+    const index = throwing > 0 ? 4 + actionFrame(throwing, 4) : Math.floor(t * 6) % 4;
+    if (drawSprite(SPRITES.robots, index, 0, 0, 1)) { ctx.restore(); return; }
     ellipse(0, 9, 20, 25, "#7c9ab6", "#243e67", 3);
     roundRect(-20, -25, 40, 38, 9, "#a4bcd1", "#243e67");
     ellipse(-7, -10, 5, 6, "#ff7898"); ellipse(10, -10, 5, 6, "#ff7898");
@@ -416,8 +434,10 @@
     ctx.restore();
   }
   function drawPizza(x, y, r = 17, angle = 0) {
-    ctx.save(); ctx.translate(x, y); ctx.rotate(angle);
+    ctx.save(); ctx.translate(x, y);
     glow(0, 0, r * 2, "#f4a24a2b");
+    if (drawFood(0, r, angle)) { ctx.restore(); return; }
+    ctx.rotate(angle);
     ellipse(0, 0, r, r, "#d78e40", "#f7d78d", 3);
     ellipse(0, 0, r - 4, r - 4, "#f5bd4c");
     for (const [px, py] of [[-6,-5],[6,3],[-3,8],[7,-7]]) ellipse(px, py, 3.5, 3.5, "#d45159");
@@ -438,6 +458,7 @@
     const flame = Math.sin(t * 26) * 7;
     line([[-17,36],[-9,78 + flame],[0,52],[9,78 + flame],[17,36]], "#ffa15d", 2, true, "#ffd481");
     line([[-12,35],[0,66 + flame],[12,35]], "#abebfa", 2, true, "#71eaff");
+    if (drawSprite(SPRITES.ship, 3 - Math.round(clamp(tilt / .22, -1, 1) * 3), 0, 0, 1)) { ctx.restore(); return; }
     line([[0,-57],[-27,-8],[-40,27],[-15,35],[0,25],[15,35],[40,27],[27,-8]], "#e6faff", 3, true, "#659bb9");
     line([[-40,26],[-30,-2],[-22,12],[-20,37]], "#f3bd77", 3);
     line([[40,26],[30,-2],[22,12],[20,37]], "#f3bd77", 3);
@@ -530,7 +551,7 @@
     }
     for (const e of s.eggs) drawEgg(e.x, e.y);
     for (const b of s.bullets) drawSausage(b.x, b.y);
-    if (game.invulnerable <= 0 || Math.floor(game.time * 9) % 2 === 0 || s.hurtTime > 0) drawCaptain(s);
+    if (game.invulnerable <= 0 || Math.floor(game.time * 9) % 2 === 0 || s.hurtTime > 0) drawHero(SPRITES.captain, s, s.fireTime / FIRE_SECONDS, .92, "captain");
     if (game.invulnerable > 0) { ctx.strokeStyle = "#7af8f688"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(s.x, s.y - 4, 55, 0, TAU); ctx.stroke(); }
     drawParticles();
   }
@@ -545,7 +566,7 @@
         kind: (row + col) % 3 === 0 ? "spaghetti" : "meatball", spin: rand(0, TAU), size: row % 2 ? 21 : 19
       });
     }
-    return { x: 300, y: 658, shipX: -95, shipTime: 0, hazards, chopTime: 0, chopPulse: 0, knockback: 0 };
+    return { x: 300, y: 658, shipX: -95, shipTime: 0, hazards, lean: 0, hurtTime: 0, chopTime: 0, chopPulse: 0, knockback: 0 };
   }
   function updatePasta(dt) {
     const s = game.state;
@@ -555,13 +576,14 @@
     const length = Math.max(1, Math.hypot(dx, dy));
     s.x = clamp(s.x + dx / length * 295 * dt, 36, W - 36);
     s.y = clamp(s.y + dy / length * 295 * dt, 98, 680);
+    s.lean += (dx / length - s.lean) * Math.min(1, dt * 14); s.hurtTime = Math.max(0, s.hurtTime - dt);
     s.shipTime += dt;
     s.shipX = -110 + s.shipTime * (45 + game.difficulty * 2);
     if (s.shipX > W + 98) { loseLife(); return; }
     if (s.y < 155 && Math.abs(s.x - s.shipX) < 79) { particle(s.shipX, 107, "#ffd88b", 35, 160); winMission(); return; }
     s.chopTime -= dt; s.chopPulse = Math.max(0, s.chopPulse - dt);
     if (held("fire") && s.chopTime <= 0) {
-      s.chopTime = .29; s.chopPulse = .2; sound(340, .07, "triangle", .04, 700);
+      s.chopTime = .29; s.chopPulse = CHOP_SECONDS; sound(340, .07, "triangle", .04, 700);
       let chopped = 0;
       for (let i = s.hazards.length - 1; i >= 0; i--) {
         const h = s.hazards[i];
@@ -581,7 +603,7 @@
       if (game.invulnerable <= 0 && hit(h, s, radius)) {
         particle(s.x, s.y, "#ffb5b6", 15, 110);
         s.y = 670; s.x = clamp(s.x + (h.vx > 0 ? 30 : -30), 40, W - 40);
-        game.invulnerable = .95; game.shake = .15;
+        game.invulnerable = .95; game.shake = .15; s.hurtTime = HURT_SECONDS;
         showToast("PASTA PANIC! BACK TO START", 1.0);
         sound(180, .22, "sawtooth", .045, 70);
         break;
@@ -602,13 +624,13 @@
     text("DOCKING LANE", 50, 93, 12, "#8df8ea", "left");
     const remaining = Math.max(0, (W + 100 - s.shipX) / (45 + game.difficulty * 2));
     sceneTitle("PASTEROID STORM", Math.ceil(remaining) + "s UNTIL DEPARTURE", "#ffca85");
-    drawUfo(s.shipX, 121, 1.07, game.time);
+    drawUfo(s.shipX, 121, 1.07, game.time, 1);
     // Flight lane ends with a very clear destination marker.
     for (const h of s.hazards) {
       if (h.kind === "spaghetti") drawSpaghetti(h.x, h.y, 115, game.time + h.spin);
       else drawMeatball(h.x, h.y, h.size, h.spin);
     }
-    if (game.invulnerable <= 0 || Math.floor(game.time * 9) % 2 === 0) drawPig(s.x, s.y, .78, "piggy", game.time);
+    if (game.invulnerable <= 0 || Math.floor(game.time * 9) % 2 === 0 || s.hurtTime > 0) drawHero(SPRITES.mate, s, s.chopPulse / CHOP_SECONDS, .78, "piggy");
     if (s.chopPulse > 0) {
       ctx.strokeStyle = "#ffeab1"; ctx.lineWidth = 9 * s.chopPulse / .2; ctx.globalAlpha = s.chopPulse / .2;
       ctx.beginPath(); ctx.arc(s.x + 8, s.y, 71 - s.chopPulse * 60, -1.1, 1.25); ctx.stroke(); ctx.globalAlpha = 1;
@@ -672,17 +694,17 @@
     if (s.spawnClock <= 0 && s.progress < s.maxDistance - 120) {
       const side = Math.random() < .5 ? "left" : "right";
       const bound = canyonBounds(-35, s.progress);
-      const robot = { x: side === "left" ? bound.left + 27 : bound.right - 27, y: -45, side, clock: rand(.6, 1.8), t: 0 };
+      const robot = { x: side === "left" ? bound.left + 27 : bound.right - 27, y: -45, side, clock: rand(.6, 1.8), t: 0, throwTime: 0 };
       s.robots.push(robot);
       s.spawnClock = rand(1.05, 2.1) / (1 + game.difficulty * .04);
     }
     for (const robot of s.robots) {
-      robot.y += (113 + game.difficulty * 4) * dt; robot.t += dt; robot.clock -= dt;
+      robot.y += (113 + game.difficulty * 4) * dt; robot.t += dt; robot.clock -= dt; robot.throwTime = Math.max(0, robot.throwTime - dt);
       const bound = canyonBounds(robot.y, s.progress);
       robot.x = robot.side === "left" ? bound.left + 27 : bound.right - 27;
       if (robot.clock <= 0 && robot.y < 620 && robot.y > 0) {
         s.pizzas.push({ x: robot.x, y: robot.y, vx: robot.side === "left" ? 130 : -130, vy: rand(30, 85), spin: 0 });
-        robot.clock = rand(1.4, 2.2); sound(230, .09, "sine", .015, 360);
+        robot.clock = rand(1.4, 2.2); robot.throwTime = THROW_SECONDS; sound(230, .09, "sine", .015, 360);
       }
     }
     s.robots = s.robots.filter((r) => r.y < H + 60);
@@ -736,7 +758,7 @@
     drawBackground(dt, "gonzo");
     drawCanyon(s);
     sceneTitle("PIZZA MINE · SECTOR 7", Math.round(100 * s.progress / s.maxDistance) + "% TO ESCAPE", "#8ff9e8");
-    for (const robot of s.robots) drawRobot(robot.x, robot.y, robot.side, robot.t);
+    for (const robot of s.robots) drawRobot(robot.x, robot.y, robot.side, robot.t, robot.throwTime / THROW_SECONDS);
     for (const pizza of s.pizzas) drawPizza(pizza.x, pizza.y, 18, pizza.spin);
     for (const r of s.rays) drawRay(r.x, r.y, r.spin);
     if (game.invulnerable <= 0 || Math.floor(game.time * 9) % 2 === 0) drawPlayerShip(s.x, s.y, game.time);

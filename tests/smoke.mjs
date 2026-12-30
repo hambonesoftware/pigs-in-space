@@ -141,6 +141,18 @@ for (const mode of modes) {
   assert.equal(elements.menu.classList.contains("hidden"), false, "Return to menu failed");
   console.log("PASS: " + mode.dataset.mode + " started, rendered, accepted controls, paused and returned to menu");
 }
+// Longer stretches of the other two missions, moving and firing, to exercise their animations.
+for (const mode of [modes[1], modes[2]]) {
+  mode.emit("click");
+  const [left, right, , down, fire] = controls;
+  down.emit("pointerdown");
+  for (let i = 0; i < 12; i++) {
+    fire.emit(i % 2 ? "pointerup" : "pointerdown");
+    (i % 2 ? left : right).emit("pointerdown"); tick(12); (i % 2 ? left : right).emit("pointerup"); tick(20);
+  }
+  elements.backButton.emit("click");
+}
+
 // The defender is the only thing drawn at y = 660 in Chickenvaders, so its position is observable.
 const settle = () => tick(90); // outlast the start-of-mission blinking
 const defenderX = () => {
@@ -177,8 +189,11 @@ for (let i = 0; i < 400 && elements.overlay.classList.contains("hidden"); i++) {
   fireButton.emit(i % 3 ? "pointerup" : "pointerdown"); tick(30);
 }
 assert.equal(elements.overlay.classList.contains("hidden"), false, "A full Chickenvaders run should end in a win or a loss");
-assert.equal(spritesDrawn.size, 2, "Both sprite sheets should be drawn");
-for (const [path, frames] of spritesDrawn) assert.ok(frames.size >= 15, path + " only used " + frames.size + " frames");
+const expected = { captain: 15, chickens: 15, mate: 6, saucers: 5, ship: 3, robots: 4, food: 17 };
+for (const [name, least] of Object.entries(expected)) {
+  const used = spritesDrawn.get("./assets/sprites/" + name + ".webp")?.size ?? 0;
+  assert.ok(used >= least, name + " sheet only used " + used + " frames");
+}
 console.log("PASS: full Chickenvaders run, every sprite frame inside its sheet");
 
 // Every game on the GitHub Pages origin shares cache storage: only our own old caches may go.
