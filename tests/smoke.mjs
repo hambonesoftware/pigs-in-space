@@ -38,7 +38,24 @@ function mockElement(id, dataset = {}) {
   };
   return el;
 }
-const drawingContext = new Proxy({}, {
+// Pixel size of an extended (lossy + alpha) WebP, straight from its header.
+function webpSize(path) {
+  const data = readFileSync(path);
+  assert.equal(data.toString("latin1", 12, 16), "VP8X", path + " should be a WebP with alpha");
+  return { width: data.readUIntLE(24, 3) + 1, height: data.readUIntLE(27, 3) + 1 };
+}
+const spritesDrawn = new Map();
+class Image {
+  complete = true;
+  set src(path) { this.path = path; const size = webpSize(path); this.naturalWidth = size.width; this.naturalHeight = size.height; }
+}
+function drawImage(image, x, y, w, h) {
+  assert.ok(x >= 0 && y >= 0 && x + w <= image.naturalWidth && y + h <= image.naturalHeight, "Frame outside " + image.path);
+  if (!spritesDrawn.has(image.path)) spritesDrawn.set(image.path, new Set());
+  spritesDrawn.get(image.path).add(x + "," + y);
+}
+const translations = [];
+const drawingContext = new Proxy({ translate(x, y) { translations.push([x, y]); }, drawImage }, {
   get(target, prop) {
     if (prop === "createLinearGradient" || prop === "createRadialGradient")
       return () => ({ addColorStop() {} });
@@ -48,6 +65,7 @@ const drawingContext = new Proxy({}, {
   set(target, prop, value) { target[prop] = value; return true; }
 });
 const ids = [
+  "app",
   "game", "menu", "gameView", "overlay", "controlHint", "fireText",
   "scoreText", "roundText", "livesText", "homeBest", "modeLabel",
   "toast", "overlayIcon", "overlayKicker", "overlayTitle", "overlayText", "overlayScore",
@@ -77,14 +95,15 @@ const localStorage = {
   getItem(key) { return local[key] ?? null; },
   setItem(key, value) { local[key] = String(value); }
 };
+let gamepads = [];
 let nextFrame = null;
 let now = 0;
 const requestAnimationFrame = (callback) => { nextFrame = callback; };
 const sandbox = {
-  window: fakeWindow, document: doc, navigator: { getGamepads: () => [] },
+  window: fakeWindow, document: doc, navigator: { getGamepads: () => gamepads },
   localStorage, location: { protocol: "http:" },
   performance: { now: () => now }, requestAnimationFrame,
-  Math, Number, String, Object, Array, console
+  Image, Math, Number, String, Object, Array, console
 };
 
 new vm.Script(source).runInNewContext(sandbox);
@@ -122,4 +141,79 @@ for (const mode of modes) {
   assert.equal(elements.menu.classList.contains("hidden"), false, "Return to menu failed");
   console.log("PASS: " + mode.dataset.mode + " started, rendered, accepted controls, paused and returned to menu");
 }
+// Longer stretches of the other two missions, moving and firing, to exercise their animations.
+for (const mode of [modes[1], modes[2]]) {
+  mode.emit("click");
+  const [left, right, , down, fire] = controls;
+  down.emit("pointerdown");
+  for (let i = 0; i < 12; i++) {
+    fire.emit(i % 2 ? "pointerup" : "pointerdown");
+    (i % 2 ? left : right).emit("pointerdown"); tick(12); (i % 2 ? left : right).emit("pointerup"); tick(20);
+  }
+  elements.backButton.emit("click");
+}
+
+// The defender is the only thing drawn at y = 660 in Chickenvaders, so its position is observable.
+const settle = () => tick(90); // outlast the start-of-mission blinking
+const defenderX = () => {
+  translations.length = 0; tick(1);
+  const at = translations.find(([, y]) => y === 660);
+  assert.ok(at, "Defender not drawn");
+  return at[0];
+};
+const rightButton = controls.find((x) => x.dataset.control === "right");
+const idlePad = () => ({ axes: [0, 0], buttons: Array.from({ length: 16 }, () => ({ pressed: false })) });
+
+modes[0].emit("click"); settle();
+gamepads = [idlePad()];
+let before = defenderX();
+rightButton.emit("pointerdown"); tick(10); rightButton.emit("pointerup");
+assert.ok(defenderX() > before + 20, "An idle gamepad must not block touch controls");
+
+gamepads = [idlePad()]; gamepads[0].axes[0] = -1;
+before = defenderX(); tick(10);
+assert.ok(defenderX() < before - 20, "Gamepad stick should steer");
+gamepads = []; tick(1);
+before = defenderX(); tick(10);
+assert.equal(defenderX(), before, "Unplugging a gamepad must release its direction");
+elements.backButton.emit("click");
+console.log("PASS: gamepad and touch input stay independent");
+
+// Fire while sweeping until a run ends, so the lean, fire, hit and egg-laying frames all get used.
+modes[0].emit("click");
+const fireButton = controls.find((x) => x.dataset.control === "fire");
+const leftButton = controls.find((x) => x.dataset.control === "left");
+for (let i = 0; i < 400 && elements.overlay.classList.contains("hidden"); i++) {
+  const [go, stop] = i % 2 ? [rightButton, leftButton] : [leftButton, rightButton];
+  stop.emit("pointerup"); go.emit("pointerdown");
+  fireButton.emit(i % 3 ? "pointerup" : "pointerdown"); tick(30);
+}
+assert.equal(elements.overlay.classList.contains("hidden"), false, "A full Chickenvaders run should end in a win or a loss");
+const expected = { captain: 15, chickens: 15, mate: 6, saucers: 5, ship: 3, robots: 4, food: 17 };
+for (const [name, least] of Object.entries(expected)) {
+  const used = spritesDrawn.get("./assets/sprites/" + name + ".webp")?.size ?? 0;
+  assert.ok(used >= least, name + " sheet only used " + used + " frames");
+}
+console.log("PASS: full Chickenvaders run, every sprite frame inside its sheet");
+
+// Every game on the GitHub Pages origin shares cache storage: only our own old caches may go.
+const swHandlers = {};
+const stored = new Set(["pigs-cosmic-v1", "hambone-shell-v6", "hambone-game-v1-colony-0123456789abcdef"]);
+new vm.Script(readFileSync("sw.js", "utf8")).runInNewContext({
+  URL, fetch() {},
+  self: { addEventListener(key, cb) { swHandlers[key] = cb; }, skipWaiting() {}, clients: { claim() {} } },
+  caches: {
+    async open(key) { stored.add(key); return { async addAll(files) {
+      for (const file of files) assert.ok(existsSync(file), "Service worker caches a missing file: " + file);
+    } }; },
+    async keys() { return [...stored]; },
+    async delete(key) { return stored.delete(key); }
+  }
+});
+for (const type of ["install", "activate"]) {
+  let work; swHandlers[type]({ waitUntil(promise) { work = promise; } }); await work;
+}
+assert.ok(!stored.has("pigs-cosmic-v1"), "Old game cache should be removed");
+assert.ok(stored.has("hambone-shell-v6") && stored.has("hambone-game-v1-colony-0123456789abcdef"), "Other games' caches must survive");
+console.log("PASS: service worker leaves other games' caches alone");
 console.log("PASS: all three game modes, app shell and syntax checks");

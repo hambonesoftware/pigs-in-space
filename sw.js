@@ -1,11 +1,14 @@
 /* Offline shell for GitHub Pages. Bump version when the shell changes. */
-const VERSION = "pigs-cosmic-v1";
-const SHELL = ["./", "./index.html", "./styles.css", "./game.js", "./manifest.webmanifest", "./icon.svg", "./apple-icon.svg"];
+const PREFIX = "pigs-cosmic-";
+const VERSION = PREFIX + "v2";
+const SHELL = ["./", "./index.html", "./styles.css", "./game.js", "./manifest.webmanifest", "./icon.svg", "./apple-icon.svg",
+  ...["captain", "chickens", "mate", "saucers", "ship", "robots", "food"].map((name) => "./assets/sprites/" + name + ".webp")];
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(VERSION).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));
 });
+// Cache storage is shared by every game on this origin, so only ever remove our own old versions.
 self.addEventListener("activate", (event) => {
-  event.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((key) => key !== VERSION).map((key) => caches.delete(key)))).then(() => self.clients.claim()));
+  event.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((key) => key.startsWith(PREFIX) && key !== VERSION).map((key) => caches.delete(key)))).then(() => self.clients.claim()));
 });
 self.addEventListener("fetch", (event) => {
   const request = event.request;
